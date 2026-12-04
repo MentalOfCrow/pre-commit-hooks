@@ -35,8 +35,12 @@ class GitLsFile(NamedTuple):
     filename: str
 
 
-def git_ls_files(paths: Sequence[str]) -> Generator[GitLsFile]:
-    outs = cmd_output('git', 'ls-files', '-z', '--stage', '--', *paths)
+def git_ls_files(
+        paths: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+) -> Generator[GitLsFile]:
+    outs = cmd_output('git', 'ls-files', '-z', '--stage', '--', *paths, env=env)
     for out in zsplit(outs):
         metadata, filename = out.split('\t')
         mode, _, _ = metadata.split()

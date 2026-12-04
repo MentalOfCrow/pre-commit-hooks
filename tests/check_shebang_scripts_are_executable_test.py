@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
 from pre_commit_hooks.check_shebang_scripts_are_executable import \
     _check_git_filemode
 from pre_commit_hooks.check_shebang_scripts_are_executable import main
+from pre_commit_hooks.util import CalledProcessError
 from pre_commit_hooks.util import cmd_output
 
 
@@ -87,3 +89,38 @@ def test_git_executable_shebang(temp_git_dir, content, mode, expected):
         filenames = [path for path in [str(path)] if os.access(path, os.X_OK)]
 
         assert main(filenames) == expected
+
+
+@pytest.mark.xfail(
+    sys.platform == 'win32',
+    reason='Windows needs a Git index for the executable bit',
+    raises=CalledProcessError,
+    strict=True,
+)
+@pytest.mark.parametrize(
+    ('content', 'mode', 'expected'),
+    (
+        ('#!python', 0o755, 0),
+        ('#!python', 0o644, 1),
+        ('plain text', 0o644, 0),
+    ),
+)
+def test_executable_shebang_outside_git(tmp_path, monkeypatch, content, mode, expected):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
+    path = tmp_path / 'script'
+    path.write_text(content, encoding='utf-8')
+    path.chmod(mode)
+
+    assert main([str(path)]) == expected
+
+
+def test_shebang_git_error_is_not_treated_as_outside_git(tmp_path, monkeypatch):
+    repo = tmp_path / 'repo'
+    cmd_output('git', 'init', str(repo))
+    monkeypatch.chdir(repo)
+    path = tmp_path / 'outside'
+    path.write_text('#!python', encoding='utf-8')
+
+    with pytest.raises(CalledProcessError, match='outside repository'):
+        main([str(path)])

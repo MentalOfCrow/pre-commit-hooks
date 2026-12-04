@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import sys
 from collections.abc import Sequence
@@ -9,18 +10,33 @@ from collections.abc import Sequence
 from pre_commit_hooks.check_executables_have_shebangs import EXECUTABLE_VALUES
 from pre_commit_hooks.check_executables_have_shebangs import git_ls_files
 from pre_commit_hooks.check_executables_have_shebangs import has_shebang
+from pre_commit_hooks.util import CalledProcessError
 
 
 def check_shebangs(paths: list[str]) -> int:
-    # Cannot optimize on non-executability here if we intend this check to
-    # work on win32 -- and that's where problems caused by non-executability
-    # (elsewhere) are most likely to arise from.
-    return _check_git_filemode(paths)
+    # The Git index is authoritative in a repository, including on Windows.
+    if sys.platform == 'win32':  # pragma: win32 cover
+        return _check_git_filemode(paths)
+    else:  # pragma: win32 no cover
+        try:
+            return _check_git_filemode(paths)
+        except CalledProcessError as e:
+            stderr = e.args[-1]
+            if not stderr.startswith(b'fatal: not a git repository (or any'):
+                raise
+
+        retv = 0
+        for path in paths:
+            if not os.access(path, os.X_OK) and has_shebang(path):
+                _message(path)
+                retv = 1
+        return retv
 
 
 def _check_git_filemode(paths: Sequence[str]) -> int:
     seen: set[str] = set()
-    for ls_file in git_ls_files(paths):
+    # Keep Git's no-repository diagnostic stable across locales.
+    for ls_file in git_ls_files(paths, env=dict(os.environ, LC_ALL='C')):
         is_executable = any(b in EXECUTABLE_VALUES for b in ls_file.mode[-3:])
         if not is_executable and has_shebang(ls_file.filename):
             _message(ls_file.filename)
